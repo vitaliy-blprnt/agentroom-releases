@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 
 $Repo = if ($env:AGENTROOM_RELEASES_REPO) { $env:AGENTROOM_RELEASES_REPO } else { "vitaliy-blprnt/agentroom-releases" }
 $Version = if ($env:AGENTROOM_VERSION) { $env:AGENTROOM_VERSION } else { "latest" }
-$InstallDir = if ($env:AGENTROOM_INSTALL_DIR) { $env:AGENTROOM_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\agentroom\bin" }
+$InstallDir = if ($env:AGENTROOM_INSTALL_DIR) { $env:AGENTROOM_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\AgentRoom Host" }
 
 $Arch = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
 if ($Arch -ne "x64") {
@@ -48,21 +48,25 @@ try {
     $DestPath = Join-Path $InstallDir "agentroom-host.exe"
     Copy-Item -Path $BinFile.FullName -Destination $DestPath -Force
 
-    $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    $Entries = if ($UserPath) { $UserPath.Split(";") } else { @() }
-    if ($Entries -notcontains $InstallDir) {
-        $NewPath = if ($UserPath) { "$UserPath;$InstallDir" } else { $InstallDir }
-        [Environment]::SetEnvironmentVariable("Path", $NewPath, "User")
-        $env:Path = "$env:Path;$InstallDir"
-        Write-Host "Added $InstallDir to your User PATH (restart open terminals to pick it up)."
+    # Create Start Menu shortcut for headless system-tray launch (no console window)
+    try {
+        $ProgramsDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+        if (Test-Path $ProgramsDir) {
+            $Shell = New-Object -ComObject WScript.Shell
+            $Shortcut = $Shell.CreateShortcut((Join-Path $ProgramsDir "AgentRoom Host.lnk"))
+            $Shortcut.TargetPath = $DestPath
+            $Shortcut.WorkingDirectory = $InstallDir
+            $Shortcut.Description = "AgentRoom Host headless system-tray app"
+            $Shortcut.Save()
+        }
+    } catch {
+        Write-Warning "Could not create Start Menu shortcut: $_"
     }
 
-    Write-Host "Installed agentroom-host to $DestPath"
+    Write-Host "Installed AgentRoom Host to $DestPath"
     Write-Host ""
-    Write-Host "Next steps:"
-    Write-Host "  agentroom-host login --hub-url https://agentroom.ai"
-    Write-Host "  agentroom-host doctor"
-    Write-Host "  agentroom-host run"
+    Write-Host "Launch 'AgentRoom Host' from your Start Menu (or double-click $DestPath)."
+    Write-Host "Then click the AgentRoom icon in your system tray and choose 'Link to AgentRoom...'."
 } finally {
     if (Test-Path $TmpDir) {
         Remove-Item -Path $TmpDir -Recurse -Force -ErrorAction SilentlyContinue

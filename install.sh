@@ -58,6 +58,7 @@ main() {
   need_cmd curl
   need_cmd tar
 
+  os="$(uname -s)"
   target="$(detect_target)"
   asset="agentroom-host-${target}.tar.gz"
 
@@ -80,6 +81,30 @@ main() {
   log "SHA-256 verified."
 
   tar -xzf "${tmpdir}/${asset}" -C "${tmpdir}"
+
+  if [ "$os" = "Darwin" ]; then
+    app_src="$(find "${tmpdir}" -maxdepth 3 -type d -name 'AgentRoom Host.app' | head -n 1)"
+    if [ -n "$app_src" ]; then
+      if [ -w "/Applications" ]; then
+        app_dest="/Applications/AgentRoom Host.app"
+      else
+        mkdir -p "${HOME}/Applications"
+        app_dest="${HOME}/Applications/AgentRoom Host.app"
+      fi
+      rm -rf "$app_dest"
+      cp -R "$app_src" "$app_dest"
+      mkdir -p "$INSTALL_DIR"
+      ln -sf "${app_dest}/Contents/MacOS/agentroom-host" "${INSTALL_DIR}/agentroom-host"
+
+      log "Installed AgentRoom Host menu-bar app to ${app_dest}"
+      log ""
+      log "Launch the menu-bar app:"
+      log "  open -a \"${app_dest}\""
+      log "Then click the AgentRoom icon in your menu bar and choose \"Link to AgentRoom...\"."
+      return
+    fi
+  fi
+
   bin_src="$(find "${tmpdir}" -type f -name 'agentroom-host' | head -n 1)"
   [ -n "$bin_src" ] || fail "agentroom-host binary not found inside ${asset}"
 
@@ -87,7 +112,23 @@ main() {
   cp "$bin_src" "${INSTALL_DIR}/agentroom-host"
   chmod 0755 "${INSTALL_DIR}/agentroom-host"
 
-  log "Installed agentroom-host to ${INSTALL_DIR}/agentroom-host"
+  if [ "$os" = "Linux" ]; then
+    apps_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/applications"
+    mkdir -p "$apps_dir"
+    cat > "${apps_dir}/agentroom-host.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=AgentRoom Host
+Comment=Headless system-tray host bridge for AgentRoom
+Exec=${INSTALL_DIR}/agentroom-host
+Terminal=false
+Categories=Development;Network;Utility;
+StartupNotify=false
+EOF
+    log "Installed desktop launcher to ${apps_dir}/agentroom-host.desktop"
+  fi
+
+  log "Installed AgentRoom Host to ${INSTALL_DIR}/agentroom-host"
 
   case ":${PATH}:" in
     *":${INSTALL_DIR}:"*) ;;
@@ -99,10 +140,8 @@ main() {
   esac
 
   log ""
-  log "Next steps:"
-  log "  agentroom-host login --hub-url https://agentroom.ai"
-  log "  agentroom-host doctor"
-  log "  agentroom-host run"
+  log "Launch AgentRoom Host from your app launcher (or run \`agentroom-host &\`),"
+  log "then click the system tray icon and choose \"Link to AgentRoom...\"."
 }
 
 main "$@"
