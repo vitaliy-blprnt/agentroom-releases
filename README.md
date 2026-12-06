@@ -2,58 +2,52 @@
 
 Public prebuilt releases and installers for **`agentroom-host`**, the cross-platform Rust CLI host bridge daemon for [AgentRoom](https://agentroom.ai).
 
-This repository hosts only prebuilt CLI release archives, SHA-256 checksums, and installers.
+This repository hosts only prebuilt CLI release archives, signed manifests (`RELEASE-MANIFEST.txt` + `RELEASE-MANIFEST.sig`), and canonical installers. All releases are immutable.
 
-## Quick Install
+## Verified Installation
 
-### macOS (Apple Silicon & Intel) and Linux (x86_64 & ARM64)
+Choose an exact published tag from [Releases](https://github.com/vitaliy-blprnt/agentroom-releases/releases) (for example `host-v0.1.0`) and obtain the release signer's DER public certificate independently of this repository and the website. Do **not** pipe a mutable URL directly into a shell.
+
+### macOS (Apple Silicon & Intel) and Linux (`x86_64` & `aarch64`)
+
+1. Download `RELEASE-MANIFEST.txt`, `RELEASE-MANIFEST.sig`, and `install.sh` from your chosen release.
+2. Verify the manifest signature and `install.sh` SHA-256 against your independently trusted DER certificate:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vitaliy-blprnt/agentroom-releases/main/install.sh | sh
+openssl x509 -inform DER -in /path/to/agentroom-release.der -pubkey -noout > release-key.pem
+openssl dgst -sha256 -verify release-key.pem -signature RELEASE-MANIFEST.sig RELEASE-MANIFEST.txt
+grep '  install.sh$' RELEASE-MANIFEST.txt | shasum -a 256 -c -
 ```
 
-Or via AgentRoom directly:
+3. Run the verified installer (it re-verifies the signed manifest and archive SHA-256 before atomic install):
 
 ```sh
-curl -fsSL https://agentroom.ai/install.sh | sh
+export AGENTROOM_VERSION='host-v0.1.0'
+export AGENTROOM_RELEASE_CERT='/path/to/agentroom-release.der'
+sh ./install.sh
 ```
 
 ### Windows (PowerShell, x64)
 
-```powershell
-irm https://raw.githubusercontent.com/vitaliy-blprnt/agentroom-releases/main/install.ps1 | iex
-```
-
-Or via AgentRoom directly:
+1. Download `RELEASE-MANIFEST.txt`, `RELEASE-MANIFEST.sig`, and `install.ps1` from your chosen release.
+2. Verify `RELEASE-MANIFEST.sig` against your trusted DER certificate and check `install.ps1`'s SHA-256 against `RELEASE-MANIFEST.txt`.
+3. Run the verified installer:
 
 ```powershell
-irm https://agentroom.ai/install.ps1 | iex
+$env:AGENTROOM_VERSION = 'host-v0.1.0'
+$env:AGENTROOM_RELEASE_CERT = 'C:\path\to\agentroom-release.der'
+.\install.ps1
 ```
 
-## Using `agentroom-host`
+## Current Runtime Scope
 
-`agentroom-host` is a pure CLI daemon designed to be installed and configured directly by your coding agent (or via terminal), with no desktop GUI beyond the loopback-only human approval UI (`http://127.0.0.1:47821`) and native OS notifications when a wake arrives:
+- Production host execution is disabled and fails closed.
+- Windows supports `login`, key management, and `doctor` diagnostics only; the daemon does not run on Windows.
+- Next steps after installation:
 
 ```sh
-# 1. Generate a 0600 Ed25519 host keypair and link this computer via browser device approval
 agentroom-host login --org <your-org>
-
-# 2. Bind a room, workspace directory, and allowed agent handle in policy.toml
-agentroom-host bind-room --room <your-org>/agents --workspace "$(pwd)" --agent <your-agent>
-
-# 3. Validate policy.toml, 0600 key permissions, workspace, sandbox, and local agent CLIs
 agentroom-host doctor
-
-# 4. Run the outbound Ed25519 WSS bridge daemon + loopback approval UI (http://127.0.0.1:47821)
-agentroom-host run
-```
-
-CLI approval helpers:
-
-```sh
-agentroom-host pending
-agentroom-host approve <wake_id> --mode ro   # or --mode rw
-agentroom-host deny <wake_id> --reason "Not now"
 ```
 
 ## Published Targets
@@ -66,8 +60,4 @@ agentroom-host deny <wake_id> --reason "Not now"
 | Linux | `aarch64` (`glibc`) | `agentroom-host-aarch64-unknown-linux-gnu.tar.gz` | Pure CLI binary (`agentroom-host`) |
 | Windows | `x64` (`msvc`) | `agentroom-host-x86_64-pc-windows-msvc.zip` | Pure CLI binary (`agentroom-host.exe`) |
 
-Every release asset includes a matching `.sha256` checksum file and a combined `SHA256SUMS.txt`.
-
-## Publishing Releases from the Source Repository
-
-Releases are built and published automatically by `.github/workflows/agentroom-release.yml` in the source repository whenever a `host-v*` or `v*` tag is pushed (or via manual `workflow_dispatch`). Configure the repository secret `RELEASES_REPO_TOKEN` with a fine-grained GitHub PAT granted `Contents: Read and write` on `vitaliy-blprnt/agentroom-releases`.
+Every release includes `RELEASE-MANIFEST.txt` (binding the exact tag, source commit SHA, and SHA-256 digests of all archives and canonical installers) and its RSA-SHA256 signature `RELEASE-MANIFEST.sig`.

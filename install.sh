@@ -1,8 +1,9 @@
 #!/usr/bin/env sh
 set -eu
 
-REPO="${AGENTROOM_RELEASES_REPO:-vitaliy-blprnt/agentroom-releases}"
-VERSION="${AGENTROOM_VERSION:-latest}"
+REPO="vitaliy-blprnt/agentroom-releases"
+VERSION="${AGENTROOM_VERSION:-}"
+CERT="${AGENTROOM_RELEASE_CERT:-}"
 INSTALL_DIR="${AGENTROOM_INSTALL_DIR:-${HOME}/.local/bin}"
 
 log() {
@@ -37,56 +38,52 @@ detect_target() {
   printf '%s-%s' "$arch_triple" "$os_triple"
 }
 
-verify_sha256() {
-  archive_path="$1"
-  checksum_path="$2"
-  expected="$(awk '{print $1}' "$checksum_path" | tr -d '\r\n')"
-  [ -n "$expected" ] || fail "checksum file was empty"
-
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual="$(sha256sum "$archive_path" | awk '{print $1}')"
-  elif command -v shasum >/dev/null 2>&1; then
-    actual="$(shasum -a 256 "$archive_path" | awk '{print $1}')"
-  else
-    fail "neither sha256sum nor shasum is available to verify archive integrity"
-  fi
-
-  [ "$expected" = "$actual" ] || fail "SHA-256 mismatch (expected $expected, got $actual)"
-}
-
 main() {
   need_cmd curl
   need_cmd tar
+  need_cmd openssl
+  need_cmd shasum
+
+  LC_ALL=C awk 'NR != 1 || $0 !~ /^(host-)?v[0-9]+\.[0-9]+\.[0-9]+$/ { exit 1 }' <<EOF \
+    || fail "set AGENTROOM_VERSION to an exact release tag (e.g. v0.1.0)"
+$VERSION
+EOF
+  [ -n "$CERT" ] && [ -f "$CERT" ] || fail "set AGENTROOM_RELEASE_CERT to the release signer DER certificate from a trusted source"
 
   target="$(detect_target)"
   asset="agentroom-host-${target}.tar.gz"
-
-  if [ "$VERSION" = "latest" ]; then
-    base_url="https://github.com/${REPO}/releases/latest/download"
-  else
-    base_url="https://github.com/${REPO}/releases/download/${VERSION}"
-  fi
-
+  base_url="https://github.com/${REPO}/releases/download/${VERSION}"
   tmpdir="$(mktemp -d)"
-  trap 'rm -rf "$tmpdir"' EXIT INT TERM
+  install_stage=
+  trap 'rm -rf -- "$tmpdir"; if [ -n "$install_stage" ]; then rm -rf -- "$install_stage"; fi' EXIT
+  trap 'exit 1' HUP INT TERM
 
-  log "Downloading ${asset} from ${REPO} (${VERSION})..."
-  curl -fLsS --retry 3 "${base_url}/${asset}" -o "${tmpdir}/${asset}" \
-    || fail "failed to download ${base_url}/${asset} (check that a release has been published)"
-  curl -fLsS --retry 3 "${base_url}/${asset}.sha256" -o "${tmpdir}/${asset}.sha256" \
-    || fail "failed to download ${base_url}/${asset}.sha256"
+  for file in RELEASE-MANIFEST.txt RELEASE-MANIFEST.sig "$asset"; do
+    curl --proto '=https' --proto-redir '=https' -fLsS --retry 3 "${base_url}/${file}" -o "${tmpdir}/${file}" \
+      || fail "failed to download ${base_url}/${file} (check that a release has been published)"
+  done
 
-  verify_sha256 "${tmpdir}/${asset}" "${tmpdir}/${asset}.sha256"
-  log "SHA-256 verified."
+  openssl x509 -inform DER -in "$CERT" -pubkey -noout > "$tmpdir/release-key.pem"
+  openssl dgst -sha256 -verify "$tmpdir/release-key.pem" -signature "$tmpdir/RELEASE-MANIFEST.sig" "$tmpdir/RELEASE-MANIFEST.txt" \
+    || fail "release manifest signature did not verify"
+  LC_ALL=C awk -v tag="$VERSION" -v asset="$asset" '
+    NR == 1 { if (NF != 3 || $1 != "agentroom-host-release-v1" || $2 != tag || length($3) != 40 || $3 ~ /[^a-f0-9]/) exit 1; next }
+    $2 == asset { if (NF != 2 || length($1) != 64 || $1 ~ /[^a-f0-9]/) exit 1; print; found++ }
+    END { if (found != 1) exit 1 }
+  ' "$tmpdir/RELEASE-MANIFEST.txt" > "$tmpdir/asset.sha256" || fail "invalid manifest tag or archive entry"
+  (cd "$tmpdir" && shasum -a 256 -c asset.sha256) || fail "SHA-256 mismatch for $asset"
 
   tar -xzf "${tmpdir}/${asset}" -C "${tmpdir}"
 
   bin_src="$(find "${tmpdir}" -type f -name 'agentroom-host' | head -n 1)"
   [ -n "$bin_src" ] || fail "agentroom-host binary not found inside ${asset}"
 
-  mkdir -p "$INSTALL_DIR"
-  cp "$bin_src" "${INSTALL_DIR}/agentroom-host"
-  chmod 0755 "${INSTALL_DIR}/agentroom-host"
+  mkdir -p -- "$INSTALL_DIR"
+  [ ! -d "$INSTALL_DIR/agentroom-host" ] || fail "install destination is a directory: $INSTALL_DIR/agentroom-host"
+  install_stage="$(mktemp -d -- "$INSTALL_DIR/.agentroom-host.XXXXXXXX")"
+  cp "$bin_src" "$install_stage/agentroom-host"
+  chmod 0755 "$install_stage/agentroom-host"
+  mv -f -- "$install_stage/agentroom-host" "$INSTALL_DIR/"
 
   log "Installed agentroom-host CLI to ${INSTALL_DIR}/agentroom-host"
 
@@ -100,10 +97,10 @@ main() {
   esac
 
   log ""
+  log "Production host execution is disabled and fails closed."
   log "Next steps:"
   log "  agentroom-host login --org <your-org>"
-  log "  agentroom-host bind-room --room <your-org>/agents --workspace \"\$(pwd)\" --agent <your-agent>"
-  log "  agentroom-host doctor && agentroom-host run"
+  log "  agentroom-host doctor"
 }
 
 main "$@"
