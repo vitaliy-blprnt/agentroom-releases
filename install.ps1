@@ -38,13 +38,17 @@ namespace AgentRoomInstaller {
         $Acl.SetAccessRuleProtection($true, $false)
         $User = [Security.Principal.WindowsIdentity]::GetCurrent()
         try { $UserSid = $User.User.Value } finally { $User.Dispose() }
-        foreach ($Sid in @($UserSid, 'S-1-5-18', 'S-1-5-32-544') | Select-Object -Unique) {
+        $ExpectedSids = @($UserSid, 'S-1-5-18', 'S-1-5-32-544') | Sort-Object -Unique
+        foreach ($Sid in $ExpectedSids) {
             $Acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
                 [Security.Principal.SecurityIdentifier]::new($Sid), 'FullControl', 'Allow'))
         }
         Set-Acl -LiteralPath $StagePath -AclObject $Acl
-        $Access = [Security.AccessControl.AccessControlSections]::Access
-        if ((Get-Acl -LiteralPath $StagePath).GetSecurityDescriptorSddlForm($Access) -cne $Acl.GetSecurityDescriptorSddlForm($Access)) {
+        $VerifiedAcl = Get-Acl -LiteralPath $StagePath
+        $Rules = @($VerifiedAcl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+        $ActualSids = @($Rules | ForEach-Object { $_.IdentityReference.Value } | Sort-Object)
+        if (-not $VerifiedAcl.AreAccessRulesProtected -or ($ActualSids -join ',') -cne ($ExpectedSids -join ',') -or
+                ($Rules | Where-Object { $_.IsInherited -or $_.AccessControlType -ne 'Allow' -or $_.FileSystemRights -ne 'FullControl' })) {
             throw "Staged executable ACL verification failed: $StagePath"
         }
         $Source = [IO.File]::OpenRead($SourcePath)
